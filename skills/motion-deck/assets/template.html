@@ -1,0 +1,535 @@
+<title>Motion Deck Sample</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Mono:wght@300;400;500&display=swap">
+<style>
+  /* One 16:9 stage per slide, letterboxed; 1 design unit (--u) = stage width / 1600. Navy-and-blue palette, light in both
+     themes by design; the poster title and the closer sit on navy (section.inverse). */
+  :root {
+    --bed: #FFFFFF; --line: #D9D9D9; --line2: #A6A6A6;
+    --chalk: #00395E; --chalk-rgb: 0 57 94; --fog: #5A5A5A;
+    --signal: #0071BC; --steel: #8D8D8D; --navy: #00395E;
+    --gx: clamp(48px, 6vw, 120px); --gy: clamp(32px, 5vh, 64px);
+    --sw: min(100vw - 2 * var(--gx), (100dvh - 2 * var(--gy)) * 16 / 9);
+    --u: calc(var(--sw) / 1600);
+    --sans: 'Archivo', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --mono: 'IBM Plex Mono', 'SF Mono', Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  html, body { height: 100%; margin: 0; background: var(--bed); color: var(--chalk); font-family: var(--sans); overflow: hidden; }
+  body { padding: 0; }
+  .deck { position: fixed; inset: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior: contain; scrollbar-width: none; background: var(--bed); }
+  .deck::-webkit-scrollbar { display: none; }
+  section[data-slide] { flex: 0 0 100%; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--bed); }
+  .stage { position: relative; width: var(--sw); height: calc(var(--sw) * 9 / 16); }
+  .stage canvas, .stage svg, .stage .hud { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .stage svg { overflow: visible; }
+  .stage .hud { pointer-events: none; }
+  .t { position: absolute; white-space: nowrap; line-height: 1; color: var(--chalk); font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+  .t.c { transform: translateX(-50%); } .t.r { transform: translateX(-100%); }
+  .num { font-family: var(--sans); font-variation-settings: "wdth" 85, "wght" 600; letter-spacing: -0.02em; }
+  .lbl { font-family: var(--sans); font-variation-settings: "wdth" 100, "wght" 600; text-transform: uppercase; letter-spacing: 0.14em; }
+  .mono { font-family: var(--mono); font-weight: 400; letter-spacing: 0.02em; }
+  .fog { color: var(--fog); } .signal { color: var(--signal); } .steel { color: var(--steel); }
+  .hollow { -webkit-text-stroke: calc(2.5 * var(--u)) var(--sc, var(--chalk)); color: rgb(var(--scrgb, var(--chalk-rgb)) / var(--fa, 0)); paint-order: stroke fill; }
+  .chip { box-sizing: border-box; text-align: center; background: #F2F2F2; border: calc(1 * var(--u)) solid var(--line); border-radius: calc(2 * var(--u)); }
+  .quote { position: absolute; transform: translateX(-50%); text-align: center; line-height: 1.2; color: var(--chalk); font-family: var(--sans); font-variation-settings: "wdth" 92, "wght" 500; }
+  .quote span { display: inline-block; }
+  .row { display: flex; align-items: baseline; gap: calc(14 * var(--u)); }
+  .row .unit { font-family: var(--mono); font-weight: 300; }
+  .progress { position: fixed; left: 50%; bottom: calc((100dvh - var(--sw) * 9 / 16) / 2 + 36 * var(--u)); transform: translateX(-50%); display: flex; gap: calc(10 * var(--u)); z-index: 5; }
+  .progress i { display: block; width: calc(28 * var(--u)); height: calc(2 * var(--u)); min-height: 2px; background: var(--line2); transition: background .3s ease; }
+  .progress i.past { background: var(--fog); } .progress i.on { background: var(--signal); }
+  /* inverse slides (poster title, closer): navy, white type, sky accents; the progress bar follows */
+  section.inverse { background: var(--navy); }
+  body:has(section.is-active.inverse) .progress i { background: #4D9CD0; }
+  body:has(section.is-active.inverse) .progress i.on { background: #FFFFFF; }
+  /* Archivo's ampersand reads as an 8 at label tracking: amp() sets it in a plain sans */
+  .amp { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-variation-settings: normal; }
+  @media (max-width: 700px) {
+    :root { --gx: 16px; --gy: 16px; --sw: calc(100vw - 32px); }
+    .deck { flex-direction: column; overflow-x: hidden; overflow-y: auto; scroll-snap-type: y mandatory; }
+    section[data-slide] { flex: 0 0 100%; }
+    .progress { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .progress i { transition: none; } }
+</style>
+
+<div class="deck" id="deck"></div>
+<div class="progress" id="progress" aria-hidden="true"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>window.gsap || document.write('<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"><\/script>');</script>
+<script>
+(() => {
+'use strict';
+// ------------------------------------------------------------------ palette (mirrors the CSS tokens; canvas and SVG need literals)
+// navy-and-blue palette: white bed, navy text, one blue signal
+const BED = '#FFFFFF', LINE = '#D9D9D9', LINE2 = '#A6A6A6', CHALK = '#00395E', FOG = '#5A5A5A', SIGNAL = '#0071BC', STEEL = '#8D8D8D';
+// inverse slides and lit cards: navy, white, a sky accent on navy, the signal's pale tint
+const NAVY = '#00395E', WHITE = '#FFFFFF', SKY = '#4D9CD0', TINT = '#E6F1F8';
+// second actors, at most one or two per deck: PEOPLE (green) for people and staff, STOP (red) once, for a stop or a block
+const PEOPLE = '#12890E', PEOPLE_TINT = '#E7F3E7', STOP = '#E31C3D';
+// three ordered categories (low · mid · high), in blues
+const CAT = ['#80B8DE', '#0071BC', '#00395E'];
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PACE = 0.8;
+
+// ------------------------------------------------------------------ data
+// Every figure on screen comes from here. EXAMPLE VALUES: replace all of them and note where each one came from.
+const D = {
+  title: ['THE SAMPLE', 'DECK'],
+  split: [{ n: 88, label: 'USED', color: STEEL }, { n: 32, label: 'HELD BACK', color: SIGNAL }],
+  score: { n: 100, right: 74 },
+  lanes: [{ name: 'OLD WAY', sub: 'EIGHT STEPS · BY HAND', color: FOG }, { name: 'NEW WAY', sub: 'ONE PASS', color: SIGNAL }],
+  profile: [
+    { label: 'TIME · MEDIAN', vals: [2400, 90], unit: 'ms', f: (v) => fmt.int(v) },
+    { label: 'COST · EACH', vals: [0.0031, 0], f: (v, fin) => (fin === 0 ? '$0' : fmt.usd(v, 4)) },
+    { label: 'STEPS', vals: [8, 1], f: (v) => fmt.int(v) },
+  ],
+  closer: [['Say', 'less.'], ['Show', 'more.']],
+};
+
+// ------------------------------------------------------------------ helpers
+const fmt = {
+  pct1: (v) => v.toFixed(1),
+  pctS: (v) => (v >= 99.95 ? '100' : v.toFixed(1)),
+  int: (v) => Math.round(v).toLocaleString('en-US'),
+  usd: (v, d) => '$' + v.toFixed(d),
+  mmss: (v) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`,
+};
+const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+function svgEl(parent, tag, attrs = {}) { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); parent.appendChild(el); return el; }
+function line(svg, x1, y1, x2, y2, stroke = LINE, w = 2, extra = {}) { return svgEl(svg, 'line', { x1, y1, x2, y2, stroke, 'stroke-width': w, 'stroke-linecap': 'butt', ...extra }); }
+function rect(svg, x, y, w, h, fill = CHALK, extra = {}) { return svgEl(svg, 'rect', { x, y, width: w, height: h, fill, ...extra }); }
+// HTML text placed in design units; no text is ever set below 16 units.
+function txt(hud, { x, y, size = 22, cls = 'lbl', text = '', a = 'l', color = null }) {
+  const el = document.createElement('div');
+  el.className = `t ${cls}${a === 'c' ? ' c' : a === 'r' ? ' r' : ''}`;
+  el.style.cssText = `left:calc(${x} * var(--u));top:calc(${y} * var(--u));font-size:calc(${Math.max(size, 16)} * var(--u));${color ? 'color:' + color + ';' : ''}`;
+  el.textContent = text;
+  hud.appendChild(el);
+  return el;
+}
+// Wrap any Archivo text that contains & (labels, titles, chrome): amp(txt(...)). Mono text doesn't need it.
+function amp(el) {
+  if (!el || !el.textContent.includes('&')) return el;
+  const parts = el.textContent.split('&'); el.textContent = '';
+  parts.forEach((p, i) => { if (i) { const s = document.createElement('span'); s.className = 'amp'; s.textContent = '&'; el.appendChild(s); } el.appendChild(document.createTextNode(p)); });
+  return el;
+}
+function numRow(hud, { x, y, size, unitSize, text, unit, cls = 'num', a = 'l', color = null, hollow = false, hollowColor = CHALK, hollowRgb = '0 57 94', minCh = null }) {
+  const wrap = document.createElement('div');
+  wrap.className = `t row${a === 'c' ? ' c' : a === 'r' ? ' r' : ''}`;
+  wrap.style.cssText = `left:calc(${x} * var(--u));top:calc(${y} * var(--u));font-size:calc(${size} * var(--u));${color ? 'color:' + color + ';' : ''}`;
+  const n = document.createElement('span'); n.className = cls + (hollow ? ' hollow' : ''); n.textContent = text;
+  if (hollow) n.style.cssText = `--sc:${hollowColor};--scrgb:${hollowRgb};`;
+  if (minCh) { n.style.display = 'inline-block'; n.style.minWidth = `${minCh}ch`; }
+  wrap.appendChild(n);
+  let u = null;
+  if (unit) { u = document.createElement('span'); u.className = 'unit fog'; u.style.fontSize = `calc(${Math.max(unitSize || size * 0.42, 16)} * var(--u))`; u.textContent = unit; wrap.appendChild(u); }
+  hud.appendChild(wrap);
+  return { wrap, n, u };
+}
+function counter(el, from, to, f, dur, ease = 'power2.out') {
+  const o = { v: from };
+  return gsap.fromTo(o, { v: from }, { v: to, duration: dur, ease, immediateRender: false, onStart: () => { el.textContent = f(from); }, onUpdate: () => { el.textContent = f(o.v); } });
+}
+function fade(el, dur = 0.3, from = 0, to = 1) { return gsap.fromTo(el, { opacity: from }, { opacity: to, duration: dur, ease: 'power1.out', immediateRender: false }); }
+function hideAll(...els) { for (const e of els) { if (!e) continue; const el = e.wrap || e.el || e; el.style.opacity = 0; } }
+function home(ps) { for (const p of ps) p.h = { x: p.x, y: p.y, color: p.color, alpha: p.alpha, hollow: !!p.hollow, halo: 0 }; return ps; }
+
+// ------------------------------------------------------------------ stage
+class Stage {
+  constructor(section, index) {
+    this.section = section; this.index = index; this.root = section.querySelector('.stage');
+    this.canvas = document.createElement('canvas');
+    this.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); this.svg.setAttribute('viewBox', '0 0 1600 900'); this.svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    this.hud = document.createElement('div'); this.hud.className = 'hud';
+    this.root.append(this.canvas, this.svg, this.hud);
+    this.ctx = this.canvas.getContext('2d'); this.fields = []; this.tl = null; this.loops = []; this.resets = []; this.snap = [];
+    this.resize();
+  }
+  snapshot() { this.snap = [...this.hud.querySelectorAll('*')].map((el) => ({ el, text: el.children.length ? null : el.textContent, opacity: el.style.opacity })); }
+  reset() {
+    if (this.tl) { this.tl.revert(); this.tl.kill(); this.tl = null; }
+    for (const l of this.loops) l.kill(); this.loops.length = 0;
+    for (const f of this.fields) for (const p of f) if (p.h) Object.assign(p, p.h);
+    for (const s of this.snap) { if (s.text !== null) s.el.textContent = s.text; s.el.style.opacity = s.opacity; }
+    for (const fn of this.resets) fn();
+    this.draw();
+  }
+  resize() {
+    const w = this.root.clientWidth, h = this.root.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2);
+    if (!w) return;
+    this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr);
+    this.u = w / 1600; this.ctx.setTransform(this.u * dpr, 0, 0, this.u * dpr, 0, 0);
+    if (this.onResize) this.onResize();
+    this.draw();
+  }
+  draw() {
+    const c = this.ctx; if (!this.u) return;
+    c.clearRect(0, 0, 1600, 900);
+    for (const f of this.fields) for (const p of f) {
+      if (p.alpha <= 0.001) continue;
+      c.globalAlpha = p.alpha;
+      if (p.hollow) { c.lineWidth = 1.8; c.strokeStyle = p.color; c.beginPath(); c.arc(p.x, p.y, p.r - 0.9, 0, 6.2832); c.stroke(); }
+      else { c.fillStyle = p.color; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 6.2832); c.fill(); }
+      if (p.halo > 0) { c.globalAlpha = p.alpha * (1 - p.halo) * 0.8; c.lineWidth = 1.5; c.strokeStyle = p.color; c.beginPath(); c.arc(p.x, p.y, p.r + 2 + p.halo * 10, 0, 6.2832); c.stroke(); }
+    }
+    c.globalAlpha = 1;
+  }
+  chrome(label) {
+    if (label) this.title = txt(this.hud, { x: 80, y: 100, size: 22, text: label });
+    txt(this.hud, { x: 1520, y: 102, size: 18, cls: 'mono fog', text: String(this.index + 1).padStart(2, '0'), a: 'r' });
+  }
+}
+
+// ------------------------------------------------------------------ particles, strip, numeral zone
+function makeParticles(n, color, r, alpha = 0) { const arr = []; for (let i = 0; i < n; i += 1) arr.push({ x: 0, y: 0, r, color, alpha, hollow: false, halo: 0 }); return arr; }
+// the pulse a particle gives off when it lands
+function landing(p) { return gsap.to(p, { halo: 1, duration: 0.5, ease: 'power1.out', onStart: () => { p.halo = 0.001; }, onComplete: () => { p.halo = 0; } }); }
+
+// Reading strip: a 0-100 ruler of width w with its baseline at y. Needles move from their live value.
+function strip(stage, x, y, w) {
+  const svg = stage.svg, hud = stage.hud;
+  line(svg, x, y, x + w, y, LINE2, 2);
+  for (let v = 0; v <= 100; v += 5) { const major = v % 10 === 0; line(svg, x + (v / 100) * w, y, x + (v / 100) * w, y - (major ? 16 : 8), major ? LINE2 : LINE, major ? 1.5 : 1); }
+  for (const v of [0, 50, 100]) txt(hud, { x: x + (v / 100) * w, y: y + 12, size: 16, cls: 'mono fog', text: String(v), a: v === 0 ? 'l' : v === 100 ? 'r' : 'c' });
+  const needle = (color, hollow = false, thin = false) => {
+    const nw = thin ? 2 : 6, nh = thin ? 30 : 44;
+    const el = rect(svg, x - nw / 2, y - nh + 4, nw, nh, hollow ? 'none' : color, hollow ? { stroke: color, 'stroke-width': 2 } : {});
+    el.style.opacity = 0;
+    const o = { v: 0 };
+    const set = () => { const px = Math.min(Math.max(x + (o.v / 100) * w, x + nw / 2), x + w - nw / 2); el.setAttribute('x', px - nw / 2); };
+    stage.resets.push(() => { o.v = 0; set(); });
+    return { el, o, to: (v, dur, ease = 'power4.out') => gsap.to(o, { v, duration: dur, ease, onUpdate: set }), solidify: (dur) => gsap.to(el, { fill: color, duration: dur }) };
+  };
+  const tick = (v, color) => { const tx = x + (v / 100) * w; const el = line(svg, tx, y - 30, tx, y + 4, color, 1.5, { 'stroke-dasharray': '3 3' }); el.style.opacity = 0; return el; };
+  return { needle, tick, x, y, w };
+}
+
+// Right-hand numeral zone: hero (y 150, size 200) · label (372) · strip (448) · optional strip label line (486) · rows (540, pitch 56)
+function numeralZone(stage, opt) {
+  const hud = stage.hud; const x = 1080, w = 440;
+  const size = opt.heroSize || 200;
+  const hero = numRow(hud, { x, y: 150, size, text: opt.heroText || '', unit: opt.unit || null, unitSize: size * 0.4, color: opt.heroColor || null, hollow: !!opt.hollow, hollowColor: opt.hollowColor || CHALK, hollowRgb: opt.hollowRgb || '0 57 94', minCh: opt.minCh || null });
+  const heroLabel = txt(hud, { x, y: 372, size: 20, cls: 'lbl fog', text: opt.heroLabel || '' });
+  const st = opt.strip === false ? null : strip(stage, x, 448, w);
+  const stripLabel = opt.stripLabel ? txt(hud, { x, y: 486, size: 16, cls: 'lbl fog', text: opt.stripLabel }) : null;
+  const stripRight = opt.stripRight ? txt(hud, { x: x + w, y: 486, size: 16, cls: 'mono fog', text: opt.stripRight, a: 'r' }) : null;
+  const rows = (opt.rows || []).map((r, i) => {
+    const y = 540 + i * 56;
+    const l = txt(hud, { x, y: y + 16, size: 18, cls: 'lbl fog', text: r.label });
+    const v = numRow(hud, { x: x + w, y, size: 40, text: r.text ?? '', unit: r.unit || null, unitSize: 20, a: 'r', color: r.color || null });
+    return { l, v, y };
+  });
+  return { x, w, hero, heroLabel, strip: st, stripLabel, stripRight, rows };
+}
+function showRow(tl, row, t, from, to, f, dur = 0.8, ease = 'power2.out') { tl.add(fade(row.l), t); tl.add(fade(row.v.wrap), t); if (to !== undefined) tl.add(counter(row.v.n, from, to, f, dur, ease), t); }
+
+// ------------------------------------------------------------------ scenes (each builds its slide and returns a timeline builder)
+const scenes = [];
+
+// ---------------------------------------------------------------- TITLE
+// A poster, not a backdrop: a field of drifting dots bleeds past the stage to the page edges, with a hole for the title.
+// Pings cross along the rows and every dot they pass settles. This field is one example: give each deck a simple ambient
+// background about its own subject (references/patterns.md §13).
+scenes.push((stage) => {
+  const hud = stage.hud;
+  stage.section.classList.add('inverse');
+  const R = rng(9137);
+  const HOLE = { x0: 320, x1: 1280, y0: 270, y1: 600 };
+  const COLS = 34, ROWS = 20, XMIN = -340, XMAX = 1940, YMIN = -180, YMAX = 1080;
+  const bleed = document.createElement('canvas');
+  bleed.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';
+  stage.section.insertBefore(bleed, stage.root);
+  const bc = bleed.getContext('2d');
+  const dots = [], rows = [];
+  for (let r = 0; r < ROWS; r += 1) {
+    const y0 = YMIN + (r + 0.5) * ((YMAX - YMIN) / ROWS);
+    if (!(y0 > HOLE.y0 - 20 && y0 < HOLE.y1 + 20)) rows.push(y0);
+    for (let c = 0; c < COLS; c += 1) {
+      const x = XMIN + (c + 0.5) * ((XMAX - XMIN) / COLS) + (R() - 0.5) * 24, y = y0 + (R() - 0.5) * 24;
+      if (x > HOLE.x0 && x < HOLE.x1 && y > HOLE.y0 && y < HOLE.y1) continue;
+      dots.push({ x, y, c, p1: R() * 6.28, p2: R() * 6.28, w1: 0.7 + R() * 0.6, w2: 0.7 + R() * 0.6, calm: 0 });
+    }
+  }
+  const colVis = Array.from({ length: COLS }, () => ({ v: 0 }));
+  const PINGS = 7, SPEED = 520;
+  const pings = Array.from({ length: PINGS }, () => ({ x: XMIN - 40, y: rows[0], on: false }));
+  let clock = 0;
+  const render = () => {
+    const u = stage.u || stage.root.clientWidth / 1600, dpr = Math.min(devicePixelRatio || 1, 2);
+    const W = stage.section.clientWidth, H = stage.section.clientHeight;
+    if (!u || !W) return;
+    const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    if (bleed.width !== bw || bleed.height !== bh) { bleed.width = bw; bleed.height = bh; }
+    bc.setTransform(u * dpr, 0, 0, u * dpr, (W / 2 - 800 * u) * dpr, (H / 2 - 450 * u) * dpr);
+    bc.clearRect(-2000, -2000, 6000, 5000);
+    for (const d of dots) {
+      const a = colVis[d.c].v; if (a <= 0.001) continue;
+      const k = 5 * (1 - d.calm);
+      bc.globalAlpha = a * (0.4 + 0.5 * d.calm); bc.fillStyle = WHITE;
+      bc.beginPath(); bc.arc(d.x + k * Math.sin(d.w1 * clock + d.p1), d.y + k * Math.sin(d.w2 * clock + d.p2), 2.4, 0, 6.2832); bc.fill();
+    }
+    for (const p of pings) {
+      if (!p.on) continue;
+      const g = bc.createLinearGradient(p.x - 442, 0, p.x, 0); g.addColorStop(0, 'rgba(77,156,208,0)'); g.addColorStop(1, 'rgba(77,156,208,0.9)');
+      bc.globalAlpha = 1; bc.strokeStyle = g; bc.lineWidth = 1.7; bc.beginPath(); bc.moveTo(p.x - 442, p.y); bc.lineTo(p.x, p.y); bc.stroke();
+      bc.fillStyle = SKY; bc.beginPath(); bc.arc(p.x, p.y, 3.6, 0, 6.2832); bc.fill();
+    }
+    bc.globalAlpha = 1;
+  };
+  stage.onResize = render;
+  const l1 = amp(txt(hud, { x: 800, y: 330, size: 100, text: D.title[0], a: 'c', color: WHITE }));
+  const l2 = amp(txt(hud, { x: 800, y: 450, size: 100, text: D.title[1], a: 'c', color: WHITE }));
+  hideAll(l1, l2);
+  stage.resets.push(() => { for (const c of colVis) c.v = 0; for (const d of dots) d.calm = 0; for (const p of pings) p.on = false; clock = 0; render(); });
+  return () => {
+    const tl = gsap.timeline({ paused: true });
+    colVis.forEach((c, i) => tl.fromTo(c, { v: 0 }, { v: 1, duration: 0.5, ease: 'power2.out', immediateRender: false }, 0.2 + i * 0.04));
+    [l1, l2].forEach((el, i) => tl.fromTo(el, { opacity: 0, letterSpacing: '0.30em' }, { opacity: 1, letterSpacing: '0.14em', duration: 0.95, ease: 'power3.out', immediateRender: false }, 1.4 + i * 0.16));
+    const PR = rng(77);
+    // the field and its pings are ambient: one ticker-driven loop, killed with the slide
+    const ctl = { alive: true, kill() { this.alive = false; gsap.ticker.remove(tick); } };
+    const launch = (p) => { p.y = rows[(PR() * rows.length) | 0]; p.x = XMIN - 40; p.on = true; p.next = null; };
+    pings.forEach((p, i) => { p.next = 1.55 + i * 0.95; p.on = false; });
+    let last = null, el = 0.01;
+    const tick = () => {
+      if (!ctl.alive) return;
+      const now = gsap.ticker.time; const dt = last === null ? 0 : Math.min(0.05, now - last) * PACE; last = now;
+      el += dt; if (!reduced) clock += dt;
+      for (const p of pings) {
+        if (!p.on && p.next !== null && el >= p.next) launch(p);
+        if (!p.on) continue;
+        p.x += SPEED * dt;
+        if (p.x > XMAX + 200) { p.on = false; p.next = el + 0.4 + PR() * 1.4; }
+      }
+      for (const d of dots) {
+        let near = 0;
+        for (const p of pings) if (p.on && Math.abs(d.y - p.y) < 20 && d.x < p.x && d.x > p.x - 220) near = 1;
+        d.calm = Math.max(0, Math.min(1, d.calm + (near ? 4 : -1.25) * dt));
+      }
+      render();
+    };
+    tl.call(() => {
+      if (reduced) {
+        pings.slice(0, 3).forEach((p, i) => { p.on = true; p.y = rows[(i * 5) % rows.length]; p.x = 200 + i * 520; for (const d of dots) if (Math.abs(d.y - p.y) < 20 && d.x < p.x && d.x > p.x - 220) d.calm = 1; });
+        render(); return;
+      }
+      stage.loops.push(ctl); gsap.ticker.add(tick);
+    }, null, 0.01);
+    tl.eventCallback('onUpdate', render);
+    return tl;
+  };
+});
+
+// ---------------------------------------------------------------- 02 SPLIT · one dot per item, regrouped into what each became
+// The field arrives as one block, then every dot moves to its group and takes the group's color.
+scenes.push((stage) => {
+  const G = D.split, N = G.reduce((s, g) => s + g.n, 0), last = G[G.length - 1];
+  stage.chrome(`SPLIT · ${N} ITEMS`);
+  const COLS = 32, PITCH = 18, BX = 200, BR = BX + (COLS - 1) * PITCH;
+  const slot = (y0, k) => ({ x: BX + (k % COLS) * PITCH, y: y0 + Math.floor(k / COLS) * PITCH });
+  const ys = []; let gy = 376;
+  for (const g of G) { ys.push(gy); gy += Math.ceil(g.n / COLS) * PITCH + 100; }
+  const ps = makeParticles(N, STEEL, 6); stage.fields.push(ps);
+  ps.forEach((p, i) => { const st = slot(220, i); p.x = st.x; p.y = st.y; }); home(ps);
+  const marks = G.map((g, gi) => {
+    const l = txt(stage.hud, { x: BX, y: ys[gi] - 28, size: 18, cls: 'lbl fog', text: g.label });
+    const v = numRow(stage.hud, { x: BR + 6, y: ys[gi] - 34, size: 30, text: '0', a: 'r', color: g.color });
+    hideAll(l, v);
+    return { l, v };
+  });
+  const z = numeralZone(stage, { heroText: '0', heroLabel: `${last.label} · OF ${N}`, strip: false, rows: [{ label: 'ALL ITEMS', text: '0' }, ...G.map((g) => ({ label: g.label, text: '0' }))] });
+  hideAll(z.hero, z.heroLabel, ...z.rows.map((r) => r.v), ...z.rows.map((r) => r.l));
+  return () => {
+    const tl = gsap.timeline({ paused: true });
+    ps.forEach((p, i) => tl.fromTo(p, { alpha: 0 }, { alpha: 0.85, duration: 0.3, immediateRender: false }, 0.15 + i * 0.004));
+    showRow(tl, z.rows[0], 0.6, 0, N, fmt.int, 0.6);
+    let k = 0;
+    G.forEach((g, gi) => {
+      for (let j = 0; j < g.n; j += 1) {
+        const p = ps[k++], st = slot(ys[gi], j), t = 1.1 + gi * 0.28 + j * 0.005;
+        tl.to(p, { x: st.x, y: st.y, duration: 0.7, ease: 'power2.inOut' }, t);
+        tl.call(() => { p.color = g.color; }, null, t + 0.7);
+      }
+    });
+    marks.forEach((m, gi) => {
+      const t = 2.3 + gi * 0.16;
+      tl.add(fade(m.l), t); tl.add(fade(m.v.wrap), t); tl.add(counter(m.v.n, 0, G[gi].n, fmt.int, 0.6), t);
+      showRow(tl, z.rows[gi + 1], t, 0, G[gi].n, fmt.int, 0.6);
+    });
+    tl.add(fade(z.hero.wrap), 3.0); tl.add(counter(z.hero.n, 0, last.n, fmt.int, 0.7), 3.0); tl.add(fade(z.heroLabel), 3.7);
+    return tl;
+  };
+});
+
+// ---------------------------------------------------------------- 03 SCORE · every call lands solid when right, hollow when wrong
+// The counts step on the beat each dot lands; the score appears only once the last one is down.
+scenes.push((stage) => {
+  const { n: N, right: RIGHT } = D.score, PCT = (100 * RIGHT) / N;
+  stage.chrome(`SCORE · ${N} CALLS`);
+  const R = rng(N);
+  const ok = Array.from({ length: N }, (_, i) => i < RIGHT);
+  for (let i = N - 1; i > 0; i -= 1) { const j = (R() * (i + 1)) | 0; [ok[i], ok[j]] = [ok[j], ok[i]]; }
+  const COLS = 20, PITCH = 36, X0 = 80 + (920 - (COLS - 1) * PITCH) / 2, Y0 = 300;
+  const ps = makeParticles(N, CHALK, 8); stage.fields.push(ps);
+  ps.forEach((p, i) => { p.x = X0 + (i % COLS) * PITCH; p.y = 180; p.ty = Y0 + Math.floor(i / COLS) * PITCH; }); home(ps);
+  const z = numeralZone(stage, { heroText: '0', unit: '%', heroLabel: 'RIGHT · FIRST TRY', rows: [{ label: 'CALLS', text: '0' }, { label: 'RIGHT', text: '0' }, { label: 'WRONG', text: '0' }] });
+  const nd = z.strip.needle(SIGNAL);
+  hideAll(z.hero, z.heroLabel, ...z.rows.map((r) => r.v), ...z.rows.map((r) => r.l));
+  return () => {
+    const tl = gsap.timeline({ paused: true });
+    z.rows.forEach((row, i) => showRow(tl, row, 0.3 + i * 0.12));
+    let right = 0;
+    ps.forEach((p, i) => {
+      const t = 0.4 + i * 0.02, tLand = t + 0.45;
+      if (ok[i]) right += 1;
+      const r = right, k = i + 1;
+      tl.fromTo(p, { alpha: 0 }, { alpha: 0.85, duration: 0.15, immediateRender: false }, t);
+      tl.to(p, { y: p.ty, duration: 0.45, ease: 'power2.in' }, t);
+      tl.call(() => { p.hollow = !ok[i]; z.rows[0].v.n.textContent = fmt.int(k); z.rows[1].v.n.textContent = fmt.int(r); z.rows[2].v.n.textContent = fmt.int(k - r); }, null, tLand);
+      tl.add(landing(p), tLand);
+    });
+    const TV = 0.4 + N * 0.02 + 0.6;
+    tl.add(fade(z.hero.wrap), TV); tl.add(counter(z.hero.n, 0, PCT, fmt.pct1, 0.9), TV);
+    tl.add(fade(nd.el, 0.2), TV); tl.add(nd.to(PCT, 0.9), TV);
+    tl.add(fade(z.heroLabel), TV + 0.8);
+    return tl;
+  };
+});
+
+// ---------------------------------------------------------------- 04 PROFILE · the same job done two ways, one row per measure
+// Bars grow to scale within their row; a zero gets a tick instead of a bar.
+scenes.push((stage) => {
+  stage.chrome('PER ITEM');
+  const lanes = D.lanes.map((l, i) => ({ ...l, x: 480 + i * 580, w: 460 }));
+  lanes.forEach((l) => { txt(stage.hud, { x: l.x, y: 184, size: 18, cls: 'lbl', text: l.name, color: l.color }); txt(stage.hud, { x: l.x, y: 210, size: 16, cls: 'mono fog', text: l.sub }); });
+  const cells = D.profile.map((r, ri) => {
+    const y = 250 + ri * 140;
+    txt(stage.hud, { x: 80, y: y + 22, size: 18, cls: 'lbl fog', text: r.label });
+    line(stage.svg, 80, y + 92, 1520, y + 92, LINE, 1);
+    const max = Math.max(...r.vals);
+    return lanes.map((l, li) => {
+      const v = r.vals[li];
+      rect(stage.svg, l.x, y + 62, l.w, 14, LINE);
+      const bar = rect(stage.svg, l.x, y + 62, 0.001, 14, l.color);
+      const zeroTick = v === 0 ? rect(stage.svg, l.x, y + 58, 2, 22, l.color) : null; if (zeroTick) zeroTick.style.opacity = 0;
+      const num = numRow(stage.hud, { x: l.x, y, size: 44, text: r.f(0, v), unit: r.unit || null, unitSize: 20, color: l.color });
+      num.wrap.style.opacity = 0;
+      return { v, max, bar, zeroTick, num, f: (x) => r.f(x, v), w: l.w };
+    });
+  });
+  return () => {
+    const tl = gsap.timeline({ paused: true });
+    cells.forEach((row, ri) => row.forEach((c, li) => {
+      const t = 0.3 + ri * 0.45 + li * 0.12;
+      tl.add(fade(c.num.wrap), t);
+      if (c.v === 0) { tl.add(fade(c.zeroTick, 0.2), t); return; }
+      tl.fromTo(c.bar, { attr: { width: 0.001 } }, { attr: { width: Math.max(2, (c.v / c.max) * c.w) }, duration: 0.8, ease: 'power3.out', immediateRender: false }, t);
+      tl.add(counter(c.num.n, 0, c.v, c.f, 0.8), t);
+    }));
+    return tl;
+  };
+});
+
+// ---------------------------------------------------------------- CLOSER
+// One word at a time at speaking pace, so the presenter says it with the screen. On navy, like the title.
+scenes.push((stage) => {
+  const hud = stage.hud;
+  stage.section.classList.add('inverse');
+  const YS = [372, 452];
+  const words = D.closer.map((ws, li) => {
+    const box = document.createElement('div');
+    box.className = 'quote';
+    box.style.cssText = `left:50%;top:calc(${YS[li]} * var(--u));width:calc(1360 * var(--u));font-size:calc(64 * var(--u));color:${WHITE};`;
+    const spans = ws.map((w, i) => {
+      const sp = document.createElement('span'); sp.textContent = w; sp.style.opacity = 0;
+      box.appendChild(sp);
+      if (i < ws.length - 1) box.appendChild(document.createTextNode(' '));
+      return sp;
+    });
+    hud.appendChild(box);
+    return spans;
+  });
+  return () => {
+    const tl = gsap.timeline({ paused: true });
+    const STEP = 0.42, HOLD = 0.34;
+    let t = 0.6;
+    words.forEach((spans, li) => {
+      spans.forEach((sp) => {
+        tl.fromTo(sp, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: 'power2.out', immediateRender: false }, t);
+        t += STEP;
+      });
+      if (li === 0) t += HOLD;
+    });
+    return tl;
+  };
+});
+
+// ------------------------------------------------------------------ deck engine (one section per scene)
+const deck = document.getElementById('deck');
+const sections = scenes.map((_, i) => { const s = document.createElement('section'); s.dataset.slide = i; s.innerHTML = '<div class="stage"></div>'; deck.appendChild(s); return s; });
+const progress = document.getElementById('progress');
+sections.forEach(() => progress.appendChild(document.createElement('i')));
+const stages = sections.map((s, i) => new Stage(s, i));
+const builders = stages.map((st, i) => { const b = scenes[i](st); st.snapshot(); return b; });
+stages.forEach((st) => st.draw());
+
+const vertical = () => matchMedia('(max-width: 700px)').matches;
+const size = () => (vertical() ? deck.clientHeight : deck.clientWidth);
+const pos = () => (vertical() ? deck.scrollTop : deck.scrollLeft);
+const clamp = (i) => Math.max(0, Math.min(sections.length - 1, i));
+const nearest = () => clamp(Math.round(pos() / size()));
+const aligned = () => Math.abs(pos() - nearest() * size()) < size() * 0.02;
+let current = -1, target = 0, navigating = false;
+function go(i, instant = false) {
+  target = clamp(i); navigating = !instant;
+  deck.scrollTo(vertical() ? { top: target * size(), behavior: instant ? 'instant' : 'smooth' } : { left: target * size(), behavior: instant ? 'instant' : 'smooth' });
+}
+deck.addEventListener('scroll', () => { if (navigating && Math.abs(pos() - target * size()) < 2) navigating = false; }, { passive: true });
+deck.addEventListener('scrollend', () => { navigating = false; });
+function play(i) { const st = stages[i]; st.reset(); st.tl = builders[i](); if (reduced) st.tl.progress(1); else st.tl.play(0); }
+function stop(i) { stages[i].reset(); }
+const leaving = new Set();
+function setActive(i) {
+  if (i === current) return;
+  if (current >= 0) { if (stages[current].tl) stages[current].tl.pause(); leaving.add(current); }
+  leaving.delete(i);
+  current = i;
+  sections.forEach((s, k) => { s.classList.toggle('is-active', k === i); progress.children[k].classList.toggle('on', k === i); progress.children[k].classList.toggle('past', k < i); });
+  play(i);
+}
+const io = new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting && e.intersectionRatio >= 0.6) setActive(Number(e.target.dataset.slide)); }, { root: deck, threshold: [0.6] });
+// the outgoing slide keeps its resting frame until it has fully left the viewport, then resets
+const ioLeave = new IntersectionObserver((entries) => { for (const e of entries) { const k = Number(e.target.dataset.slide); if (!e.isIntersecting && leaving.has(k) && k !== current) { leaving.delete(k); stop(k); } } }, { root: deck, threshold: [0], rootMargin: '-1px' });
+addEventListener('keydown', (e) => {
+  const fwd = ['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key), back = ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key);
+  if (!fwd && !back && e.key !== 'Home' && e.key !== 'End') return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (e.key === 'Home') return go(0, true);
+  if (e.key === 'End') return go(sections.length - 1, true);
+  const base = navigating ? target : aligned() ? nearest() : null;
+  if (base === null) return go(nearest());
+  go(base + (fwd ? 1 : -1));
+});
+let wheelAcc = 0, wheelCool = 0;
+deck.addEventListener('wheel', (e) => {
+  if (vertical() || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  e.preventDefault();
+  const now = performance.now(); if (now < wheelCool) return;
+  wheelAcc += e.deltaY;
+  if (Math.abs(wheelAcc) >= 60) { go((navigating ? target : nearest()) + Math.sign(wheelAcc)); wheelAcc = 0; wheelCool = now + 500; }
+}, { passive: false });
+let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { stages.forEach((s) => s.resize()); if (current >= 0) go(current, true); }, 80); });
+gsap.ticker.add(() => { if (current >= 0) stages[current].draw(); });
+gsap.ticker.fps(60);
+gsap.globalTimeline.timeScale(PACE);
+// for tools (screenshots, PDF export): the stages and navigation. A scene may set stage.still = () => {...} to pose its slide for
+// a still capture (an audio slide at its outcome, say); scripts/snap.mjs calls it after the end frame.
+window.motionDeck = { stages, go };
+Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]).then(() => { stages.forEach((s) => s.resize()); sections.forEach((s) => { io.observe(s); ioLeave.observe(s); }); });
+})();
+</script>

@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+*.pyc
+node_modules/
+
+# working output from the skills (renders, snapshots, drafts)
+*.pdf
+*.png
+out/
