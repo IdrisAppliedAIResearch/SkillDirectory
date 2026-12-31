@@ -1,0 +1,32 @@
+name: Check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  same:
+    name: Both folders hold the same skills
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 check.py
+  scripts:
+    name: The scripts run (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: mac, os: macos-latest }
+          - { system: windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: pip install pymupdf
+      - run: npm install --global playwright-core
+      - run: python ${{ matrix.system }}/white-paper/scripts/render.py ${{ matrix.system }}/white-paper/assets/template.json paper.pdf --pages 3
+      - run: node ${{ matrix.system }}/motion-deck/scripts/snap.mjs ${{ matrix.system }}/motion-deck/assets/template.html shots --pdf deck.pdf
